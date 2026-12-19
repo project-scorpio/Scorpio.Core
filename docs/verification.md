@@ -29,7 +29,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 --openCovera
 
 ## 3. GitHub Actions 真实运行
 
-待 `ci/github-actions` 分支推送并创建 PR 后补记 run 编号、各 job 步骤结果与 artifact。
+- PR：[#12](https://github.com/project-scorpio/Scorpio.Core/pull/12)，来源分支 `ci/github-actions`。
+- 迁移后的首次真实运行（PR 事件，run `50498353484`）：构建和测试成功（645 tests），但 SonarScanner `end` 失败：`You are running CI analysis while Automatic Analysis is enabled.` 原因是 Core 的 SonarCloud 项目在迁移前已开启 Automatic Analysis，与 CI 扫描互斥。已关闭该项目的 Automatic Analysis（一次性设置），工作流本身不需要该设置步骤。
+- 复跑真实运行（PR 事件，run [50499185404](https://github.com/project-scorpio/Scorpio.Core/actions/runs/50499185404)，run_number `2`）：**成功**，耗时约 5 分 19 秒。`Set up job → Checkout repository → Set up .NET SDK → Build, test, analyze and publish → Upload test and coverage reports → Upload packages → Post ... → Complete job` 全部成功；CI 调用 SonarScanner 完成分析（无缺失 token 的跳过警告）。
+- PR 运行产物：仅 `test-results-2-1`（约 1.29 MB，包含 `TestResults` 与 `.coverreports`）；无 `packages-*`（PR 不打包，符合预期）。
+- SonarCloud 的 PR Quality Gate API 返回 `ERROR`：新代码覆盖率 `0.0%`（要求 ≥ 80%），其余 new reliability/security/maintainability/duplication/security hotspots 条件通过。该门禁是 SonarCloud 的独立结论，不是 GitHub Actions 步骤失败；新代码覆盖率结果可能受仅改动构建/文档脚本及覆盖率映射影响，后续可按项目质量规则单独治理。
+- 上述成功运行的 workflow 提交含一次临时的 SonarCloud 设置步骤；设置生效后已在后续提交移除。最终仓库工作流只保留正常的 Build/Test/Analyze/Upload 步骤。
 
 ## 4. 边界与后续
 
