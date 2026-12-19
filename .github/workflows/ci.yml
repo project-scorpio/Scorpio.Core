@@ -37,6 +37,17 @@ jobs:
         with:
           dotnet-version: '10.0.100'
 
+      - name: Disable SonarCloud automatic analysis for CI-based scan
+        if: env.SONAR_TOKEN != ''
+        shell: pwsh
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          $pair = "$($env:SONAR_TOKEN):"
+          $headers = @{ Authorization = "Basic " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pair)) }
+          $response = Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'https://sonarcloud.io/api/autoscan/activation' -Headers $headers -Body @{ enable = 'false'; projectKey = 'project-scorpio_Scorpio.Core' }
+          Write-Host "SonarCloud automatic analysis disabled (HTTP $($response.StatusCode))."
+
       - name: Build, test, analyze and publish
         shell: pwsh
         env:
