@@ -8,10 +8,10 @@
 | --- | --- |
 | 语言 | C#（`LangVersion = latest`） |
 | 目标框架 | `netstandard2.0` + `net5.0`~`net10.0`（详见下） |
-| 构建系统 | MSBuild + SDK-style 项目，多级 `Directory.Build.props` |
+| 构建系统 | MSBuild + SDK-style 项目、Cake 6.2.0、GitHub Actions（`windows-latest` / .NET 10） |
 | 依赖管理 | NuGet 中央包版本管理（Central Package Management, CPM） |
 | 单元测试 | xunit 2.4.2 + Shouldly 4.1.0（Moq / NSubstitute 模拟） |
-| 覆盖率 | coverlet（msbuild / collector） |
+| 覆盖率 | coverlet.collector（XPlat Code Coverage，OpenCover）+ ReportGenerator |
 | 动态代理 | Castle.Core / Autofac.DynamicProxy / AspectCore（仅作依赖版本声明，运行时由外部容器接入） |
 | 异步上下文 | Nito.AsyncEx.Context（`AsyncHelper.RunSync` 依赖） |
 
@@ -69,6 +69,14 @@ test/Directory.Build.props           # TestRoot、IsPackable=false、ServerGarba
 | `ServerGarbageCollection` | `true` | 启用服务器 GC |
 | 公共包引用 | Microsoft.NET.Test.Sdk / xunit / xunit.runner.visualstudio / coverlet.collector | 统一注入到所有测试项目 |
 | 公共项目引用 | `Scorpio.TestBase.csproj` | 统一引用测试基础设施 |
+
+### 3.3 构建自动化
+
+- `build.ps1` / `build.sh` / `build.cmd` 是统一入口，先确保满足 `build.config` 的 `DOTNET_VERSION=10.0.100`，再执行 `dotnet tool restore`、Cake 引导与 `build.cake`。
+- `.config/dotnet-tools.json` 固定 Cake 6.2.0、ReportGenerator 5.5.11、SonarScanner 12.2.0。
+- `build.cake` 定义 `Clean`、`Build`、`Test`、`Sonar`、`Package`、`Publish`、`Default`；实现在 `build/*.cake`，测试覆盖率配置在 `coverlet.runsettings`。
+- `.github/workflows/ci.yml` 是唯一持续集成入口：`windows-latest` 上安装 .NET SDK 10.0.100，Windows PowerShell 调用 `./build.ps1`，上传 `TestResults/**`、`.coverreports/**` 与 `artifacts/*.nupkg`、`*.snupkg`。旧 `appveyor.yml` 已移除，Cake 暂时保留 AppVeyor 环境变量兼容分支用于过渡。
+- CI 的 `Release` 构建按项目调用 `dotnet build`（先 `src` 后 `test`），测试仅运行 `net10.0` 并收集 OpenCover；本地默认 `Debug` 且会合并 HTML 覆盖率报告。
 
 ## 4. 中央包版本管理（CPM）
 
@@ -128,10 +136,10 @@ test/Directory.Build.props           # TestRoot、IsPackable=false、ServerGarba
 
 ## 5. 版本号管理（`versions.props`）
 
-- 主/次/修订版本：`VersionMajor=0`、`VersionMinor=1`、`VersionPatch=2` → `VersionPrefix = 0.1.2`。
+- 主/次/修订版本：`VersionMajor=0`、`VersionMinor=1`、`VersionPatch=5` → `VersionPrefix = 0.1.5`。
 - 构建号 `VersionBuild`：**自 2022-09-21 起的天数**（MSBuild 内联 `DateTime` 运算自动计算）。
 - `AssemblyVersion = $(VersionPrefix).$(VersionBuild)`，形如 `0.1.2.xxxx`。
-- `VersionSuffix` 为空，无预发布后缀。
+- `VersionSuffix` 当前为空。tag / 普通 CI 构建保留已提交后缀（空即正式版）；`dev` 分支非 PR 的每日构建在 Cake 中追加 `-dev.<GITHUB_RUN_NUMBER>`；本地构建使用自 2017-01-01 起天数的构建号。`Build` / `Package` 通过 MSBuild 属性 `Version`、`PackageVersion` 与 `FileVersion` 传入计算后的版本（`FileVersion = VersionPrefix.<BuildNumber>`），`AssemblyVersion` 仍由 `versions.props` 计算。
 
 > 发版时修改 `VersionMajor/Minor/Patch`；构建号无需手工维护。
 

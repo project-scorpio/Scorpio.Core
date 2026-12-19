@@ -1,149 +1,291 @@
-#load "./index.cake"
-#addin "nuget:?package=Cake.Sonar&version=6.0.1"
-#addin nuget:?package=Cake.Coverlet&version=6.0.1
+using System.Globalization;
+using System.Linq;
+
 public class BuildService
 {
+    private const string DefaultNuGetSource = "https://www.myget.org/F/project-scorpio/api/v2/package";
+    private const string SonarProjectKey = "project-scorpio_Scorpio.Core";
+
     private readonly ICakeContext _cakeContext;
     private readonly BuildContext _context;
-    private readonly string _nugetRegex;
-    private readonly string _nugetApiKey;
-    private readonly string _nugetQueryUrl;
-    private readonly string _nugetPushUrl;
-
-    private readonly string _symbolsPushUrl;
-    private readonly DotNetMSBuildSettings _msbuildSettings;
 
     internal BuildContext Context => _context;
 
     public BuildService(ICakeContext context)
     {
-        this._cakeContext = context;
-        _context=new BuildContext(context);
-        _nugetRegex = $"{_context.ArtifactsPath.FullPath}**/*.nupkg";
-        _nugetApiKey = _cakeContext.EnvironmentVariable("NugetApiKey");
-        _nugetQueryUrl= _cakeContext.EnvironmentVariable("NugetQueryUrl","https://www.myget.org/F/project-scorpio/api/v3/index.json");
-        _nugetPushUrl = _cakeContext.EnvironmentVariable("NugetPushUrl");
-        _symbolsPushUrl = _cakeContext.EnvironmentVariable("SymbolsPushUrl");
-        _msbuildSettings=new DotNetMSBuildSettings()
-										.SetFileVersion(_context.Version.GetFileVersion())
-										.SetConfiguration(_context.Environment.Configuration)
-										.SetVersion(_context.Version.GetVersion())
-										.WithProperty("SourceLinkCreate","true");
+        _cakeContext = context;
+        _context = new BuildContext(context);
     }
 
-    public  void Clean()
+    public void Clean()
     {
         _cakeContext.Information("Begin clean solution");
-        _cakeContext.CleanDirectories("./**/src/**/bin");
-        _cakeContext.CleanDirectories("./**/test/**/obj");
-        _cakeContext.CleanDirectories("./**/src/**/bin");
-        _cakeContext.CleanDirectories("./**/test/**/obj");
-        _cakeContext.CleanDirectory(_context.ArtifactsPath);
+        _cakeContext.CleanDirectories("./src/**/bin");
+        _cakeContext.CleanDirectories("./src/**/obj");
+        _cakeContext.CleanDirectories("./test/**/bin");
+        _cakeContext.CleanDirectories("./test/**/obj");
+        CleanDirectoryIfExists(_context.ArtifactsPath);
+        CleanDirectoryIfExists(_context.TestResultsPath);
+        CleanDirectoryIfExists(_context.CoverageReportsPath);
     }
 
-    public void Restore(){
-        foreach (var item in _context.Soluations)
+    public void Build()
+    {
+        var settings = new DotNetBuildSettings
         {
-            var settings=new DotNetRestoreSettings{
-                Sources=new[]{"https://api.nuget.org/v3/index.json",_nugetQueryUrl}
+            Configuration = _context.Environment.Configuration,
+            MSBuildSettings = CreateMsBuildSettings()
+        };
 
-            };
-            _cakeContext.DotNetRestore(item.FullPath,new DotNetRestoreSettings{});
+        // Build each project directly so source and test projects consistently
+        // use the selected configuration and MSBuild version properties.
+        foreach (var project in _context.SourceProjects)
+        {
+            _cakeContext.DotNetBuild(project.FullPath, settings);
+        }
+
+        foreach (var project in _context.TestProjects)
+        {
+            _cakeContext.DotNetBuild(project.FullPath, settings);
         }
     }
 
-    public void Build(){
-        var buildSettings=new DotNetBuildSettings{
-                Configuration=_context.Environment.Configuration,
-                MSBuildSettings=_msbuildSettings
-            };
-        foreach (var item in _context.Soluations)
+    public void Test()
+    {
+        CleanDirectoryIfExists(_context.TestResultsPath);
+        CleanDirectoryIfExists(_context.CoverageReportsPath);
+
+        var settings = new DotNetTestSettings
         {
-            _cakeContext.DotNetBuild(item.FullPath,buildSettings);
+            Configuration = _context.Environment.Configuration,
+            NoBuild = true,
+            Framework = "net10.0",
+            ArgumentCustomization = args => args
+                .Append("--settings").AppendQuoted("./coverlet.runsettings")
+                .Append("--collect").AppendQuoted("XPlat Code Coverage")
+                .Append("--results-directory").AppendQuoted(_context.TestResultsPath.FullPath)
+        };
+
+        foreach (var solution in _context.Solutions)
+        {
+            _cakeContext.DotNetTest(solution.FullPath, settings);
         }
     }
 
-    public void Sonar(){
-        if (string.IsNullOrWhiteSpace(_cakeContext.EnvironmentVariable("SONAR_TOKEN"))) {
+    public void GenerateReports()
+    {
+        var reports = _cakeContext.GetFiles("./TestResults/**/coverage.opencover.xml");
+        if (!reports.Any())
+        {
+            throw new CakeException("No OpenCover coverage reports were produced under ./TestResults.");
+        }
+
+        CleanDirectoryIfExists(_context.CoverageReportsPath);
+        var reportList = string.Join(";", reports.Select(report => report.FullPath));
+
+        var arguments = new ProcessArgumentBuilder();
+        arguments.Append("tool").Append("run").Append("reportgenerator").Append("--");
+        arguments.AppendQuoted("-reports:" + reportList);
+        arguments.Append("-targetdir:.coverreports");
+        arguments.Append("-reporttypes:Html");
+        arguments.Append("-assemblyfilters:-*Tests*");
+        arguments.Append("-verbosity:Info");
+        RunTool("dotnet", arguments, "ReportGenerator");
+    }
+
+    public void OpenCoverageReport()
+    {
+        if (!_cakeContext.Argument("openCoverage", true))
+        {
+            _cakeContext.Information("Coverage browser opening is disabled (--openCoverage=false).");
+            return;
+        }
+
+        var index = _context.CoverageReportsPath.CombineWithFilePath("index.html").MakeAbsolute(_cakeContext.Environment.WorkingDirectory);
+        if (!_cakeContext.FileExists(index))
+        {
+            throw new CakeException($"Coverage report was not generated at '{index}'.");
+        }
+
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = index.FullPath,
+            UseShellExecute = true
+        });
+    }
+
+    public void Sonar()
+    {
+        if (string.IsNullOrWhiteSpace(_cakeContext.EnvironmentVariable("SONAR_TOKEN")))
+        {
             _cakeContext.Warning("Skipping Sonar analysis because SONAR_TOKEN is not set.");
             Build();
             Test();
             return;
         }
-        var settings = GetSonarBeginSettings(); 
-         _cakeContext.Sonar(ctx=>{
-             Build();
-             Test();
-        },settings);
+
+        var beginArguments = CreateSonarBeginArguments();
+        RunTool("dotnet", beginArguments, "SonarScanner begin");
+        Build();
+        Test();
+
+        var endArguments = new ProcessArgumentBuilder();
+        endArguments.Append("tool").Append("run").Append("dotnet-sonarscanner").Append("--").Append("end");
+        RunTool("dotnet", endArguments, "SonarScanner end");
     }
 
-    private SonarBeginSettings GetSonarBeginSettings(){
-        var settings = new SonarBeginSettings() {
-                Key="project-scorpio_Scorpio.Core",
-                Organization="project-scorpio",
-                Url="https://sonarcloud.io",
-                Token=_cakeContext.EnvironmentVariable("SONAR_TOKEN"),
-                OpenCoverReportsPath ="**/coverage.*.opencover.xml"
-
-            }; 
-        
-        if(_context.Environment.IsPullRequest){
-            settings.PullRequestKey  =_context.Environment.PullRequestKey;
-        }
-        else if(!string.IsNullOrWhiteSpace(_context.Environment.Branch)){
-            settings.Branch=_context.Environment.Branch;
-        }
-        return settings;
-    }
-
-    public void Test()
+    public void Package()
     {
-        var testSettings=new DotNetTestSettings{ 
-            Configuration=_context.Environment.Configuration,
-            NoBuild= true,
-            Framework= "net10.0"
+        var msbuildSettings = CreateMsBuildSettings()
+            .WithProperty("IncludeSymbols", "true")
+            .WithProperty("SymbolPackageFormat", "snupkg");
 
+        var settings = new DotNetPackSettings
+        {
+            Configuration = _context.Environment.Configuration,
+            OutputDirectory = _context.ArtifactsPath,
+            NoBuild = true,
+            NoRestore = true,
+            MSBuildSettings = msbuildSettings
         };
-        var coverletSettings = new CoverletSettings {
-        CollectCoverage = true,
-        CoverletOutputFormat = CoverletOutputFormat.opencover,
-        
-        };
-        foreach (var item in _context.Soluations)
+
+        foreach (var solution in _context.Solutions)
         {
-            _cakeContext.DotNetTest(item.FullPath,testSettings);
+            _cakeContext.DotNetPack(solution.FullPath, settings);
+        }
+
+        var packages = _cakeContext.GetFiles("./artifacts/*.nupkg");
+        if (!packages.Any())
+        {
+            throw new CakeException("No packages were produced under ./artifacts.");
+        }
+
+        var version = _context.Version.GetVersion(_context.Environment.IsDaily);
+        _cakeContext.Information($"Packaged Scorpio packages at version {version}");
+    }
+
+    public void Publish()
+    {
+        var apiKey = GetEnvironmentValue("NUGET_API_KEY", "NugetApiKey");
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new CakeException("NUGET_API_KEY (or NugetApiKey) is required to publish packages.");
+        }
+
+        var source = GetEnvironmentValue("NUGET_SOURCE", "NugetPushUrl") ?? DefaultNuGetSource;
+        var symbolSource = GetEnvironmentValue("NUGET_SYMBOL_SOURCE", "SymbolsPushUrl") ?? source;
+
+        var packages = _cakeContext.GetFiles("./artifacts/*.nupkg")
+            .Where(file => !file.FullPath.EndsWith(".symbols.nupkg", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        var symbols = _cakeContext.GetFiles("./artifacts/*.snupkg").ToArray();
+
+        if (packages.Length == 0)
+        {
+            throw new CakeException("No .nupkg files were found under ./artifacts.");
+        }
+
+        foreach (var package in packages)
+        {
+            PushPackage(package, source, apiKey);
+        }
+
+        foreach (var symbol in symbols)
+        {
+            PushPackage(symbol, symbolSource, apiKey);
         }
     }
 
-    public void Package(){
-        var settings=new DotNetPackSettings
-						{
-						   Configuration = _context.Environment.Configuration,
-						   OutputDirectory = _context.ArtifactsPath,
-						   MSBuildSettings=_msbuildSettings,
-                           IncludeSymbols =true,
-                           NoBuild= true
-						};
-        foreach (var item in _context.Soluations)
+    private void PushPackage(FilePath file, string source, string apiKey)
+    {
+        _cakeContext.Information($"Publishing {file.GetFilename()} to {source}");
+        var arguments = new ProcessArgumentBuilder();
+        arguments.Append("nuget").Append("push").AppendQuoted(file.FullPath);
+        arguments.Append("--source").AppendQuoted(source);
+        arguments.Append("--api-key").AppendQuotedSecret(apiKey);
+        arguments.Append("--skip-duplicate");
+        RunTool("dotnet", arguments, "dotnet nuget push");
+    }
+
+    private ProcessArgumentBuilder CreateSonarBeginArguments()
+    {
+        var arguments = new ProcessArgumentBuilder();
+        arguments.Append("tool").Append("run").Append("dotnet-sonarscanner").Append("--").Append("begin");
+        arguments.Append("/k:" + SonarProjectKey);
+        arguments.Append("/o:project-scorpio");
+        arguments.Append("/d:sonar.host.url=https://sonarcloud.io");
+        // SONAR_TOKEN is already in the environment and is intentionally never placed on the command line.
+        arguments.Append("/d:sonar.cs.opencover.reportsPaths=TestResults/**/coverage.opencover.xml");
+        arguments.Append("/d:sonar.exclusions=**/bin/**,**/obj/**,**/artifacts/**,**/TestResults/**,**/.coverreports/**,**/.dotnet/**,**/tools/**");
+
+        if (_context.Environment.IsPullRequest)
         {
-            _cakeContext.DotNetPack(item.FullPath,settings);
+            arguments.Append("/d:sonar.pullrequest.key=" + _context.Environment.PullRequestKey.ToString(CultureInfo.InvariantCulture));
+            if (_context.Environment.IsRunningOnGitHubActions)
+            {
+                // Setting any sonar.pullrequest.* parameter manually disables the scanner's
+                // GitHub Actions auto-detection, so provide the branch and base explicitly.
+                if (!string.IsNullOrWhiteSpace(_context.Environment.Branch))
+                {
+                    arguments.Append("/d:sonar.pullrequest.branch=" + _context.Environment.Branch);
+                }
+                if (!string.IsNullOrWhiteSpace(_context.Environment.BaseBranch))
+                {
+                    arguments.Append("/d:sonar.pullrequest.base=" + _context.Environment.BaseBranch);
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(_context.Environment.Branch))
+        {
+            arguments.Append("/d:sonar.branch.name=" + _context.Environment.Branch);
+        }
+
+        return arguments;
+    }
+
+    private DotNetMSBuildSettings CreateMsBuildSettings()
+    {
+        var isDaily = _context.Environment.IsDaily;
+        var buildNumber = _context.Version.BuildNumber;
+
+        // Preserve the legacy build metadata: package/informational version is
+        // VersionPrefix[-suffix], while FileVersion carries the build number.
+        // AssemblyVersion continues to come from versions.props.
+        var version = _context.Version.GetVersion(isDaily);
+        var fileVersion = _context.Version.GetFileVersion();
+
+        return new DotNetMSBuildSettings()
+            .WithProperty("Version", version)
+            .WithProperty("PackageVersion", version)
+            .WithProperty("FileVersion", fileVersion)
+            .WithProperty("SourceLinkCreate", "true");
+    }
+
+    private void CleanDirectoryIfExists(DirectoryPath path)
+    {
+        if (_cakeContext.DirectoryExists(path))
+        {
+            _cakeContext.CleanDirectory(path);
         }
     }
 
-    public void Publish(){
-        var packages=_cakeContext.GetFiles(_nugetRegex,new GlobberSettings{FilePredicate=f=>f.Path.FullPath.IndexOf(".symbols.")<0});
-        var settings = new DotNetNuGetPushSettings
-                         {
-						   Source = _nugetPushUrl,
-						   ApiKey = _nugetApiKey,
-                           IgnoreSymbols=false,
-                           SymbolApiKey=_nugetApiKey,
-                           SymbolSource=_symbolsPushUrl,
-                         };
-        foreach (var item in packages)
+    private string GetEnvironmentValue(string primaryName, string legacyName)
+    {
+        var value = _cakeContext.EnvironmentVariable(primaryName);
+        if (string.IsNullOrWhiteSpace(value))
         {
-            _cakeContext.DotNetNuGetPush(item.FullPath,settings);
+            value = _cakeContext.EnvironmentVariable(legacyName);
+        }
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private void RunTool(string executable, ProcessArgumentBuilder arguments, string description)
+    {
+        _cakeContext.Information($"Running {description}");
+        var exitCode = _cakeContext.StartProcess(executable, new ProcessSettings { Arguments = arguments });
+        if (exitCode != 0)
+        {
+            throw new CakeException($"{description} failed with exit code {exitCode}.");
         }
     }
-    
 }

@@ -32,6 +32,12 @@ Scorpio.Core/
 │   ├── Scorpio.Tests/
 │   ├── Scorpio.Hosting.Tests/
 │   └── Scorpio.Utilities.Tests/
+├── .config/dotnet-tools.json
+├── .github/workflows/ci.yml
+├── build/
+├── build.ps1 / build.sh / build.cmd
+├── build.cake / build.config
+├── coverlet.runsettings
 ├── docs/
 ├── common.props
 ├── versions.props
@@ -49,6 +55,22 @@ Scorpio.Core/
 职责划分详见 [architecture.md](./architecture.md) 与 [development-standards.md](./development-standards.md)。
 
 ## 3. 日常命令
+
+### 3.0 推荐构建入口
+
+项目使用 Cake 6.2.0 统一本地与 CI 构建，入口脚本会按 `build.config` 检查 .NET SDK，并恢复 `.config/dotnet-tools.json` 中的固定版本工具：
+
+```powershell
+./build.ps1 --openCoverage=false
+./build.ps1 --target=Build --configuration=Release
+./build.ps1 --target=Clean
+```
+
+```bash
+./build.sh --openCoverage=false
+```
+
+Windows 也可以运行 `build.cmd`。本地默认 `Debug`，GitHub Actions 默认 `Release`；完整的参数、目标、覆盖率、SonarCloud 和发布规则见 [build-and-release.md](./build-and-release.md)。下面的 `dotnet` 命令仍可用于精确调试单个项目或目标框架。
 
 ### 3.1 还原
 
@@ -94,6 +116,8 @@ dotnet test test/Scorpio.Tests/Scorpio.Tests.csproj -c Release -f net10.0
 ```
 
 ### 3.4 覆盖率
+
+推荐直接运行 `./build.ps1 --openCoverage=false`：它通过 `coverlet.runsettings` 收集 `net10.0` 测试的 OpenCover 覆盖率，再由 ReportGenerator 汇总到 `.coverreports/index.html`。也可以只对测试项目收集覆盖率：
 
 ```powershell
 dotnet test test/Scorpio.Tests/Scorpio.Tests.csproj `
@@ -276,6 +300,7 @@ dotnet test Scorpio.Core.slnx -c Release --no-build
 
 - 涉及公开 API、模块行为或使用方式的改动，需同步更新 `docs/` 下相关文档。
 - 未获得必要评审前，不直接向 `main` 推送。
+- CI 在面向 `main` / `dev` 的 PR 上运行 `Build`、`Test` 与 SonarCloud，但不会打包或发布包。
 
 ### 10.4 GitHub Tag + Release 发布
 
@@ -294,23 +319,28 @@ git push origin v0.1.2
 ```
 
 5. 在 GitHub 上基于该 Tag 创建 Release，填写版本号与变更说明，可生成 Release Notes。
-6. 以 Tag 对应的源码为基准打包并发布 NuGet 包。
+6. 推送 `v*` tag 会触发 GitHub Actions 的 `Package` / `Publish` 目标，以 Tag 对应的源码为基准打包并发布 NuGet 包；仓库需要配置 `NUGET_API_KEY` 等 Secrets。
 
 > 发布标签必须指向 `main` 上的合并提交，不能指向尚未合并的临时开发分支。
 
 ## 11. 发版与 NuGet 打包流程
 
-1. 修改 `versions.props` 中的 `VersionMajor`、`VersionMinor`、`VersionPatch`；`VersionBuild` 无需手工维护。
-2. 更新根 `README.md` 或 `docs/` 中受影响的文档。
-3. 跑完整构建与测试。
-4. 打包三个源码项目并检查生成的 `.nupkg`。
-5. 使用 `dotnet nuget push` 发布到目标源。
+1. 在功能/修复分支修改 `versions.props` 中的 `VersionMajor`、`VersionMinor`、`VersionPatch`；`VersionBuild` 无需手工维护。
+2. 更新根 `README.md` 或 `docs/` 中受影响的文档，通过 PR 合并到 `main`。
+3. 在 `main` 上使用 `./build.ps1 --openCoverage=false` 或 CI 的 `main` 构建确认测试、覆盖率与 SonarCloud 通过。
+4. 在合并提交上创建并推送 `vX.Y.Z` tag，由 GitHub Actions 生成 `Scorpio`、`Scorpio.Hosting`、`Scorpio.Utilities` 的 `.nupkg` / `.snupkg` 并发布到配置的 NuGet 源。
+5. `dev` 分支的非 PR 推送会追加 `-dev.<GITHUB_RUN_NUMBER>` 并发布每日包；普通分支、PR 与 `main` 不发布。
+
+GitHub Actions 的 Secrets 与详细规则见 [build-and-release.md](./build-and-release.md)。如需本地手动检查包，可执行：
 
 示例：
 
 ```powershell
+dotnet restore Scorpio.Core.slnx
+dotnet build Scorpio.Core.slnx -c Release --no-restore
 dotnet pack src/Scorpio/Scorpio.csproj -c Release -o artifacts --no-build
-dotnet nuget push artifacts/Scorpio.0.1.2.*.nupkg --source <目标源> --api-key <key>
+dotnet pack src/Scorpio.Hosting/Scorpio.Hosting.csproj -c Release -o artifacts --no-build
+dotnet pack src/Scorpio.Utilities/Scorpio.Utilities.csproj -c Release -o artifacts --no-build
 ```
 
 ## 12. 常见问题
@@ -342,4 +372,5 @@ dotnet nuget push artifacts/Scorpio.0.1.2.*.nupkg --source <目标源> --api-key
 - 新增类型必须遵循命名空间与目录映射、中文 XML 注释和测试命名规范。
 - 不擅自修改 `versions.props`、`Directory.Packages.props` 或全局构建配置，除非任务明确包含发版或依赖升级。
 - 优先保持向后兼容与 `netstandard2.0` 兼容性。
+- 提交 PR 前至少运行 `./build.ps1 --openCoverage=false`（或等价的完整构建、测试）并确认覆盖率报告生成；CI 配置在 `.github/workflows/ci.yml`。
 - 遵守分支规则：不在 `main` 直接开发；功能改动使用 `feature/*`，Bug 修复使用 `fix/*`；版本通过 GitHub Tag + Release 发布。

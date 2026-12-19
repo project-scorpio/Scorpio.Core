@@ -1,10 +1,8 @@
-#addin "nuget:?package=Cake.Sonar&version=6.0.1"
-#tool "nuget:?package=MSBuild.SonarQube.Runner.Tool&version=4.8.0"
-#addin nuget:?package=Cake.Coverlet&version=6.0.1
 ///////////////////////////////////////////////////////////////////////////////
 // ARGUMENTS
 ///////////////////////////////////////////////////////////////////////////////
 #load "./build/index.cake"
+
 var target = Argument("target", "Default");
 var service = new BuildService(Context);
 
@@ -12,52 +10,58 @@ var service = new BuildService(Context);
 // TASKS
 ///////////////////////////////////////////////////////////////////////////////
 Task("Clean")
-	.Does(() =>{
-	service.Clean();
-});
-Task("Build").IsDependentOn("Clean")
-    .WithCriteria(() =>service.Context.Environment.IsLocalBuild)
-	.Does(() =>{
-	service.Build();
-});
+    .Does(() =>
+    {
+        service.Clean();
+    });
+
+Task("Build")
+    .IsDependentOn("Clean")
+    .WithCriteria(() => service.Context.Environment.IsLocalBuild)
+    .Does(() =>
+    {
+        service.Build();
+    });
+
 Task("Test")
-    .WithCriteria(() =>service.Context.Environment.IsLocalBuild)
-	.IsDependentOn("Build")
-	.Does(() =>{
-	service.Test();
-	CleanDirectories("./.coverreports/");
-	ReportGenerator(
-		(GlobPattern)"./test/**/coverage.*.opencover.xml",
-		"./.coverreports",
-		new ReportGeneratorSettings{
-			ReportTypes=new List<ReportGeneratorReportType>{ReportGeneratorReportType.Html},
-			AssemblyFilters=new List<string>{"-*Test*"}
-		}
-		);
-	StartProcess("cmd","/c start ./.coverreports/index.html");
-});
+    .IsDependentOn("Build")
+    .WithCriteria(() => service.Context.Environment.IsLocalBuild)
+    .Does(() =>
+    {
+        service.Test();
+        service.GenerateReports();
+        service.OpenCoverageReport();
+    });
 
 Task("Sonar")
-    .WithCriteria(() =>service.Context.Environment.IsRunningOnAppVeyor)
-	.IsDependentOn("Clean")
-	.Does(() =>{
-	service.Sonar();
-});
+    .IsDependentOn("Clean")
+    .WithCriteria(() => service.Context.Environment.IsRunningOnCI)
+    .Does(() =>
+    {
+        service.Sonar();
+        service.GenerateReports();
+    });
 
 Task("Package")
     .IsDependentOn("Sonar")
-    .WithCriteria(() =>service.Context.Environment.IsPublish)
-    .Does(()=>{
-	service.Package();
-});
+    .WithCriteria(() => service.Context.Environment.IsPublish)
+    .Does(() =>
+    {
+        service.Package();
+    });
 
-	Task("Publish")
+Task("Publish")
     .IsDependentOn("Package")
-    .WithCriteria(() =>service.Context.Environment.IsPublish)
-    .Does(()=>{
-    service.Publish();
-});
+    .WithCriteria(() => service.Context.Environment.IsPublish)
+    .Does(() =>
+    {
+        service.Publish();
+    });
 
-Task("Default").IsDependentOn("Test").IsDependentOn("Sonar").IsDependentOn("Package").IsDependentOn("Publish");
+Task("Default")
+    .IsDependentOn("Test")
+    .IsDependentOn("Sonar")
+    .IsDependentOn("Package")
+    .IsDependentOn("Publish");
 
 RunTarget(target);

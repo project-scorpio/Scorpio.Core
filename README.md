@@ -1,5 +1,7 @@
 # Scorpio.Core
 
+[![CI](https://github.com/project-scorpio/Scorpio.Core/actions/workflows/ci.yml/badge.svg)](https://github.com/project-scorpio/Scorpio.Core/actions/workflows/ci.yml)
+
 Scorpio.Core 是一个模块化、跨平台的 .NET 基础框架，采用类 ABP 的模块化与约定式开发风格。它将引导程序、模块生命周期、依赖注入、插件加载、AOP 抽象、配置选项、异常处理、本地化、时钟/线程工具及常用 BCL 扩展能力封装成三个可复用程序集。
 
 ## 核心能力
@@ -24,6 +26,9 @@ Scorpio.Core/
 │   ├── Scorpio.Tests/
 │   ├── Scorpio.Hosting.Tests/
 │   └── Scorpio.Utilities.Tests/
+├── .github/workflows/ci.yml # GitHub Actions CI
+├── build/                   # Cake 构建脚本
+├── build.ps1 / build.sh     # 本地与 CI 构建入口
 ├── docs/                    # 项目文档
 ├── common.props
 ├── versions.props
@@ -65,6 +70,19 @@ using (var bootstrapper = Bootstrapper.Create<HelloModule>())
 
 ## 构建、测试与打包
 
+构建与发布使用 Cake 6 + GitHub Actions。Windows 可直接运行 `build.ps1`，Bash 环境运行 `build.sh`；脚本会安装/调用固定版本的本地 .NET 工具：
+
+```powershell
+./build.ps1 --openCoverage=false
+./build.ps1 --target=Build --configuration=Release
+```
+
+```bash
+./build.sh --openCoverage=false
+```
+
+也可以直接使用 `dotnet` 命令：
+
 ```powershell
 dotnet restore Scorpio.Core.slnx
 dotnet build Scorpio.Core.slnx -c Release --no-restore
@@ -82,6 +100,8 @@ dotnet pack src/Scorpio.Utilities/Scorpio.Utilities.csproj -c Release -o artifac
 
 | 文档 | 说明 |
 | --- | --- |
+| [docs/build-and-release.md](docs/build-and-release.md) | Cake 构建脚本、覆盖率、SonarCloud、GitHub Actions 与发布说明 |
+| [docs/verification.md](docs/verification.md) | CI 迁移的本地与 GitHub Actions 验证记录 |
 | [docs/getting-started.md](docs/getting-started.md) | 使用方快速接入、模块开发与核心 API 示例 |
 | [docs/architecture.md](docs/architecture.md) | 系统架构、启动流程、模块机制和设计边界 |
 | [docs/development-guide.md](docs/development-guide.md) | 开发环境、构建测试、分支管理、扩展与发版流程 |

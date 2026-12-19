@@ -1,174 +1,82 @@
 #!/usr/bin/env pwsh
-$DotNetInstallerUri = 'https://dot.net/v1/dotnet-install.ps1';
-$DotNetUnixInstallerUri = 'https://dot.net/v1/dotnet-install.sh'
-$DotNetChannel = 'LTS'
-$PSScriptRoot = Split-Path $MyInvocation.MyCommand.Path -Parent
+[CmdletBinding()]
+param(
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$CakeArguments = @()
+)
 
-[string] $CakeVersion = ''
-[string] $DotNetVersion= ''
-foreach($line in Get-Content (Join-Path $PSScriptRoot 'build.config'))
-{
-  if ($line -like 'CAKE_VERSION=*') {
-      $CakeVersion = $line.SubString(13)
-  }
-  elseif ($line -like 'DOTNET_VERSION=*') {
-      $DotNetVersion =$line.SubString(15)
-  }
+$ErrorActionPreference = 'Stop'
+$RepoRoot = $PSScriptRoot
+Set-Location -LiteralPath $RepoRoot
+
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {
 }
 
-
-if ([string]::IsNullOrEmpty($CakeVersion) -or [string]::IsNullOrEmpty($DotNetVersion)) {
-    'Failed to parse Cake / .NET Core SDK Version'
-    exit 1
+function Read-RequiredSdk {
+    $defaultVersion = '10.0.100'
+    $configPath = Join-Path $RepoRoot 'build.config'
+    if (-not (Test-Path -LiteralPath $configPath)) { return $defaultVersion }
+    $match = Select-String -Path $configPath -Pattern '^\s*DOTNET_VERSION=(.+?)\s*$' | Select-Object -First 1
+    if ($match -and $match.Matches[0].Groups[1].Value) { return $match.Matches[0].Groups[1].Value.Trim() }
+    return $defaultVersion
 }
 
-# Make sure tools folder exists
-$ToolPath = Join-Path $PSScriptRoot "tools"
-if (!(Test-Path $ToolPath)) {
-    Write-Verbose "Creating tools directory..."
-    New-Item -Path $ToolPath -Type Directory -Force | out-null
-}
-
-
-if ($PSVersionTable.PSEdition -ne 'Core') {
-    # Attempt to set highest encryption available for SecurityProtocol.
-    # PowerShell will not set this by default (until maybe .NET 4.6.x). This
-    # will typically produce a message for PowerShell v2 (just an info
-    # message though)
+function Get-DotNetVersion {
+    param([string]$Executable = 'dotnet')
     try {
-        # Set TLS 1.2 (3072), then TLS 1.1 (768), then TLS 1.0 (192), finally SSL 3.0 (48)
-        # Use integers because the enumeration values for TLS 1.2 and TLS 1.1 won't
-        # exist in .NET 4.0, even though they are addressable if .NET 4.5+ is
-        # installed (.NET 4.5 is an in-place upgrade).
-        [System.Net.ServicePointManager]::SecurityProtocol = 3072 -bor 768 -bor 192 -bor 48
-      } catch {
-        Write-Output 'Unable to set PowerShell to use TLS 1.2 and TLS 1.1 due to old .NET Framework installed. If you see underlying connection closed or trust errors, you may need to upgrade to .NET Framework 4.5+ and PowerShell v3'
-      }
-}
-
-###########################################################################
-# INSTALL .NET CORE CLI
-###########################################################################
-
-$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-$env:DOTNET_CLI_TELEMETRY_OPTOUT=1
-$env:DOTNET_ROLL_FORWARD_ON_NO_CANDIDATE_FX=2
-
-
-Function Remove-PathVariable([string]$VariableToRemove)
-{
-    $SplitChar = ';'
-    if ($IsMacOS -or $IsLinux) {
-        $SplitChar = ':'
-    }
-
-    $path = [Environment]::GetEnvironmentVariable("PATH", "User")
-    if ($path -ne $null)
-    {
-        $newItems = $path.Split($SplitChar, [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { "$($_)" -inotlike $VariableToRemove }
-        [Environment]::SetEnvironmentVariable("PATH", [System.String]::Join($SplitChar, $newItems), "User")
-    }
-
-    $path = [Environment]::GetEnvironmentVariable("PATH", "Process")
-    if ($path -ne $null)
-    {
-        $newItems = $path.Split($SplitChar, [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { "$($_)" -inotlike $VariableToRemove }
-        [Environment]::SetEnvironmentVariable("PATH", [System.String]::Join($SplitChar, $newItems), "Process")
-    }
-}
-
-# Get .NET Core CLI path if installed.
-$FoundDotNetCliVersion = $null;
-if (Get-Command dotnet -ErrorAction SilentlyContinue) {
-    $FoundDotNetCliVersion = (& dotnet --version | Select-Object -First 1).ToString();
-}
-
-$currentDotNetVersion = $null;
-if (-not [string]::IsNullOrWhiteSpace($FoundDotNetCliVersion)) {
-    try {
-        $currentDotNetVersion = [version]$FoundDotNetCliVersion.Trim();
-    } catch {
-        $currentDotNetVersion = $null;
-    }
-}
-
-$requiredDotNetVersion = [version]$DotNetVersion;
-if (-not $currentDotNetVersion -or $currentDotNetVersion -lt $requiredDotNetVersion) {
-    $InstallPath = Join-Path $PSScriptRoot ".dotnet"
-    if (!(Test-Path $InstallPath)) {
-        New-Item -Path $InstallPath -ItemType Directory -Force | Out-Null;
-    }
-
-    if ($IsMacOS -or $IsLinux) {
-        $ScriptPath = Join-Path $InstallPath 'dotnet-install.sh'
-        (New-Object System.Net.WebClient).DownloadFile($DotNetUnixInstallerUri, $ScriptPath);
-        & bash $ScriptPath --version "$DotNetVersion" --install-dir "$InstallPath" --channel "$DotNetChannel" --no-path
-
-        Remove-PathVariable "$InstallPath"
-        $env:PATH = "$($InstallPath):$env:PATH"
-    }
-    else {
-        $ScriptPath = Join-Path $InstallPath 'dotnet-install.ps1'
-        (New-Object System.Net.WebClient).DownloadFile($DotNetInstallerUri, $ScriptPath);
-        & $ScriptPath -Channel $DotNetChannel -Version $DotNetVersion -InstallDir $InstallPath;
-
-        Remove-PathVariable "$InstallPath"
-        $env:PATH = "$InstallPath;$env:PATH"
-    }
-    $env:DOTNET_ROOT=$InstallPath
-}
-
-###########################################################################
-# INSTALL CAKE
-###########################################################################
-
-# Make sure Cake has been installed.
-[string] $CakeExePath = ''
-[string] $CakeInstalledVersion = Get-Command dotnet-cake -ErrorAction SilentlyContinue  | % {&$_.Source --version}
-
-$currentCakeVersion = $null;
-if (-not [string]::IsNullOrWhiteSpace($CakeInstalledVersion)) {
-    try {
-        $currentCakeVersion = [version]$CakeInstalledVersion.Trim();
-    } catch {
-        $currentCakeVersion = $null;
-    }
-}
-
-$requiredCakeVersion = [version]$CakeVersion;
-if ($currentCakeVersion -and $currentCakeVersion -ge $requiredCakeVersion) {
-    # Cake found locally
-    $CakeExePath = (Get-Command dotnet-cake).Source
-}
-else {
-    $CakePath = [System.IO.Path]::Combine($ToolPath,'.store', 'cake.tool', $CakeVersion) # Old PowerShell versions Join-Path only supports one child path
-
-    $CakeExePath = (Get-ChildItem -Path $ToolPath -Filter "dotnet-cake*" -File| ForEach-Object FullName | Select-Object -First 1)
-
-
-    if ((!(Test-Path -Path $CakePath -PathType Container)) -or (!(Test-Path $CakeExePath -PathType Leaf))) {
-
-        if ((![string]::IsNullOrEmpty($CakeExePath)) -and (Test-Path $CakeExePath -PathType Leaf))
-        {
-            & dotnet tool uninstall --tool-path $ToolPath Cake.Tool
+        $lines = & $Executable --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $lines) {
+            $line = ($lines | Select-Object -First 1).ToString().Trim()
+            return [version]$line
         }
-
-        & dotnet tool install --tool-path $ToolPath --version $CakeVersion Cake.Tool
-        if ($LASTEXITCODE -ne 0)
-        {
-            'Failed to install cake'
-            exit 1
-        }
-        $CakeExePath = (Get-ChildItem -Path $ToolPath -Filter "dotnet-cake*" -File| ForEach-Object FullName | Select-Object -First 1)
+    } catch {
     }
+    return $null
 }
 
-###########################################################################
-# RUN BUILD SCRIPT
-###########################################################################
-& "$CakeExePath" ./build.cake --bootstrap
-if ($LASTEXITCODE -eq 0)
-{
-    & "$CakeExePath" ./build.cake $args
+function Ensure-DotNet {
+    param([string]$RequiredVersion)
+
+    $required = [version]$RequiredVersion
+    $current = Get-DotNetVersion
+    if ($current -and $current.CompareTo($required) -ge 0) { return }
+
+    Write-Host "Installing .NET SDK $RequiredVersion into $RepoRoot\.dotnet ..."
+    $installDir = Join-Path $RepoRoot '.dotnet'
+    New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    $installer = Join-Path $installDir 'dotnet-install.ps1'
+    if (-not (Test-Path -LiteralPath $installer)) {
+        $webClient = New-Object System.Net.WebClient
+        $webClient.DownloadFile('https://dot.net/v1/dotnet-install.ps1', $installer)
+    }
+
+    & $installer -Version $RequiredVersion -InstallDir $installDir -NoPath
+
+    $dotnetExe = if ($env:OS -eq 'Windows_NT') { Join-Path $installDir 'dotnet.exe' } else { Join-Path $installDir 'dotnet' }
+    $installedVersion = if (Test-Path -LiteralPath $dotnetExe) { Get-DotNetVersion -Executable $dotnetExe } else { $null }
+    if (-not $installedVersion -or $installedVersion.CompareTo($required) -lt 0) {
+        throw "Failed to install .NET SDK $RequiredVersion into $installDir."
+    }
+
+    $env:DOTNET_ROOT = $installDir
+    $separator = [IO.Path]::PathSeparator
+    $env:PATH = "$installDir$separator$env:PATH"
 }
-exit $LASTEXITCODE
+
+function Invoke-Checked {
+    param([string[]]$Command)
+    Write-Host "> dotnet $($Command -join ' ')"
+    & dotnet @Command
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+Ensure-DotNet -RequiredVersion (Read-RequiredSdk)
+
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_NOLOGO = '1'
+
+Invoke-Checked @('tool', 'restore')
+Invoke-Checked @('tool', 'run', 'dotnet-cake', '--', './build.cake', '--bootstrap')
+Invoke-Checked (@('tool', 'run', 'dotnet-cake', '--', './build.cake') + $CakeArguments)
