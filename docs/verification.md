@@ -35,6 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 --openCovera
 - PR 运行产物：仅 `test-results-2-1`（约 1.29 MB，包含 `TestResults` 与 `.coverreports`）；无 `packages-*`（PR 不打包，符合预期）。
 - SonarCloud 的 PR Quality Gate API 返回 `ERROR`：新代码覆盖率 `0.0%`（要求 ≥ 80%），其余 new reliability/security/maintainability/duplication/security hotspots 条件通过。该门禁是 SonarCloud 的独立结论，不是 GitHub Actions 步骤失败；新代码覆盖率结果可能受仅改动构建/文档脚本及覆盖率映射影响，后续可按项目质量规则单独治理。
 - 上述成功运行的 workflow 提交含一次临时的 SonarCloud 设置步骤；设置生效后已在后续提交移除。最终仓库工作流只保留正常的 Build/Test/Analyze/Upload 步骤。
+- 清理后最终复跑（PR 事件，run [50499846716](https://github.com/project-scorpio/Scorpio.Core/actions/runs/50499846716)，run_number `3`，提交 `901066b`）：**成功**，2026-12-19T14:42:14Z 完成（约 5 分 05 秒）；步骤 1–13 全部 success（Set up job、Checkout、Set up .NET SDK、Build/Test/Analyze/Publish、Upload test and coverage reports、Upload packages、Post steps、Complete job）。产物仅 `test-results-3-1`（1,286,540 bytes），无 packages 正常。PR 检查中 GitHub Actions `Windows / .NET 10` 为 SUCCESS；SonarCloud Code Analysis 为 FAILURE（即上述 PR Quality Gate）；AppVeyor 的 branch/pr 两项为 PENDING（旧集成，非本工作流产生）。
 
 ## 4. 边界与后续
 
