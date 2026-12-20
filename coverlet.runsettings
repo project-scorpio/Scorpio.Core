@@ -5,7 +5,8 @@
       <DataCollector friendlyName="XPlat code coverage">
         <Configuration>
           <Format>opencover</Format>
-          <Exclude>**/test/**</Exclude>
+          <Include>[Scorpio]*,[Scorpio.Hosting]*,[Scorpio.Utilities]*</Include>
+          <Exclude>**/test/**,[Scorpio.TestBase]*</Exclude>
           <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute</ExcludeByAttribute>
         </Configuration>
       </DataCollector>
