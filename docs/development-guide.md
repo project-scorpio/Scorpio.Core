@@ -117,7 +117,7 @@ dotnet test test/Scorpio.Tests/Scorpio.Tests.csproj -c Release -f net10.0
 
 ### 3.4 覆盖率
 
-推荐直接运行 `./build.ps1 --openCoverage=false`：它通过 `coverlet.runsettings` 收集 `net10.0` 测试的 OpenCover 覆盖率，再由 ReportGenerator 汇总到 `.coverreports/index.html`。也可以只对测试项目收集覆盖率：
+推荐直接运行 `./build.ps1 --openCoverage=false`：它通过 `coverlet.runsettings` 只收集 `net10.0` 测试运行时覆盖到的 `Scorpio`、`Scorpio.Hosting`、`Scorpio.Utilities` 三个产品程序集的 OpenCover 覆盖率（测试代码、`Scorpio.TestBase` 和 CI 脚本不计入），再由 ReportGenerator 正向过滤后汇总到 `.coverreports/index.html`。也可以只对测试项目收集覆盖率：
 
 ```powershell
 dotnet test test/Scorpio.Tests/Scorpio.Tests.csproj `

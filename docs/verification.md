@@ -37,8 +37,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 --openCovera
 - 上述成功运行的 workflow 提交含一次临时的 SonarCloud 设置步骤；设置生效后已在后续提交移除。最终仓库工作流只保留正常的 Build/Test/Analyze/Upload 步骤。
 - 清理后最终复跑（PR 事件，run [50499846716](https://github.com/project-scorpio/Scorpio.Core/actions/runs/50499846716)，run_number `3`，提交 `901066b`）：**成功**，2026-12-19T14:42:14Z 完成（约 5 分 05 秒）；步骤 1–13 全部 success（Set up job、Checkout、Set up .NET SDK、Build/Test/Analyze/Publish、Upload test and coverage reports、Upload packages、Post steps、Complete job）。产物仅 `test-results-3-1`（1,286,540 bytes），无 packages 正常。PR 检查中 GitHub Actions `Windows / .NET 10` 为 SUCCESS；SonarCloud Code Analysis 为 FAILURE（即上述 PR Quality Gate）；AppVeyor 的 branch/pr 两项为 PENDING（旧集成，非本工作流产生）。
 
-## 4. 边界与后续
+## 4. 2026-12-20：覆盖率口径修正
+
+- **问题与范围**：原 `coverlet.runsettings` 只排除 `**/test/**`，但测试基础设施与生成器仍可能把可执行行计入，部分测试容器又会被误标为测试工程；SonarCloud 还把 `build.ps1` 当作零覆盖新代码。修复仅调整覆盖率收集、汇总与 Sonar 分析范围，不改动 Core 产品逻辑。
+- **修改**（分支 `fix/coverage-scope`，提交 `d910f15`）：`coverlet.runsettings` 正向包含 `Scorpio`、`Scorpio.Hosting`、`Scorpio.Utilities` 并明确排除 `Scorpio.TestBase`/测试；ReportGenerator 正向聚合三个产品程序集；Sonar 保留原有构建目录排除，新增 `sonar.coverage.exclusions` 排除 `build.ps1`/`build.sh`/`build.cmd`；仅非 `main` 分支传递 `sonar.branch.name`，使 `main` 正确作为主分支分析。
+- **本地复验**：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 --openCoverage=false` 退出 0，645 个测试全部通过，覆盖范围为 3 个产品程序集。ReportGenerator 合并结果：行覆盖 `3644/3706 = 98.3%`（未覆盖 62 行），分支覆盖 `758/816 = 92.8%`。原记录中的本地构建告警属于既有测试或源注释，不阻断构建；本次没有新增编译错误。
+- **不改写的历史**：此前 Core 的整体 Sonar 覆盖率约 84.4%，但 PR 的新代码覆盖率出现过 `0.0%`，原因是只改 CI/构建脚本等被计入新代码却无 .NET 行覆盖；`overall` 正常与 `new_coverage` 异常并不矛盾。`KeyedServiceProvider` / `KeyedServiceActivator` 等产品类的未覆盖行仍如实保留，不靠排除产品代码获取高覆盖率。
+- **真实 PR 验证**：PR [#13](https://github.com/project-scorpio/Scorpio.Core/pull/13) 的真实 `Windows / .NET 10` 工作流与 SonarCloud Code Analysis 检查均为 `SUCCESS`（提交 `d910f15`），GitHub Actions 完整构建/测试/Sonar 上传成功；合并由维护者通过 PR 完成，不直接向受保护的 `main` 推送。
+
+## 5. 边界与后续
 
 - 本机验证使用临时本地目录源与占位 key，不代表真实 NuGet/MyGet 凭据可用；远端发布仍需在 GitHub Secrets 配置并实际运行观察。
-- SonarCloud 的 Quality Gate 是独立服务器端结论；本次只记录工作流是否成功运行分析。
+- SonarCloud 的 Quality Gate 是独立服务器端结论；除上述范围修正后的 PR 结果外，仍应以目标分支最新真实分析为准。
 - PR 合并由仓库维护者按分支保护与评审规则决定；本记录不代替合并操作。
