@@ -6,7 +6,7 @@
 
 - **构建系统**：Cake 6.2.0（`.config/dotnet-tools.json` 固定版本），由 `build.ps1` / `build.sh` / `build.cmd` 调用。
 - **CI**：GitHub Actions `windows-latest` + .NET SDK `10.0.100`，工作流为 `.github/workflows/ci.yml`。
-- **覆盖率**：`coverlet.collector` 通过 `coverlet.runsettings` 以 XPlat Code Coverage 收集 OpenCover，ReportGenerator 5.5.11 生成 HTML。
+- **覆盖率**：`coverlet.collector` 通过 `coverlet.runsettings` 只收集三个自有产品程序集的 OpenCover，ReportGenerator 5.5.11 生成 HTML。测试运行器、测试基础设施与 CI 构建脚本不计入覆盖率；本次修复后的最新数据见[验证记录](verification.md)。
 - **静态分析**：SonarCloud，项目 `project-scorpio_Scorpio.Core`，组织 `project-scorpio`；使用 `dotnet-sonarscanner` 12.2.0。
 - **发布**：三个可打包项目 `Scorpio`、`Scorpio.Hosting`、`Scorpio.Utilities`，单版本组，包版本来自 `versions.props`。
 - **旧入口**：`appveyor.yml` 已移除；`build/*.cake` 的环境判断暂时保留 AppVeyor 分支以便过渡，但不再作为项目 CI 使用。
@@ -61,9 +61,9 @@ Windows 也可运行 `build.cmd`。入口脚本职责：
 ## 4. 测试与覆盖率
 
 - 测试目标框架：仅 `net10.0`；`--no-build`，复用前一步构建输出。
-- `coverlet.runsettings`：收集器 `XPlat code coverage`，格式 `opencover`，排除 `**/test/**` 与 `GeneratedCodeAttribute`、`CompilerGeneratedAttribute`。
+- `coverlet.runsettings`：收集器 `XPlat code coverage`，格式 `opencover`；`Include` 只包含 `Scorpio`、`Scorpio.Hosting`、`Scorpio.Utilities`，并排除 `**/test/**`、`[Scorpio.TestBase]*`、`GeneratedCodeAttribute`、`CompilerGeneratedAttribute`。因此三个测试项目仍各自打印覆盖率收集日志，但原始 OpenCover 仅包含本仓库三个产品程序集。
 - 原始覆盖率：`TestResults/**/coverage.opencover.xml`。
-- 汇总报告：`.coverreports/index.html`，由 ReportGenerator 生成（`Html`，过滤 `*Tests*` 程序集）。
+- 汇总报告：`.coverreports/index.html`，由 ReportGenerator 生成（`Html`，正向过滤 `+Scorpio;+Scorpio.Hosting;+Scorpio.Utilities`），不再把代码生成器、测试基础设施或 `build.ps1` 混入统计。
 - 没有任何 OpenCover 文件时 `GenerateReports` 抛 `No OpenCover coverage reports were produced under ./TestResults.`，不会静默成功。
 - CI 上传 `TestResults/**` 与 `.coverreports/**` 为 `test-results-<run_number>-<run_attempt>` 运行包，保留 14 天。
 
@@ -79,9 +79,9 @@ dotnet test test/Scorpio.Tests/Scorpio.Tests.csproj -c Release `
 
 - 项目 Key：`project-scorpio_Scorpio.Core`；组织：`project-scorpio`；服务器：`https://sonarcloud.io`。
 - 缺失 `SONAR_TOKEN`：`Sonar` 目标输出 `Skipping Sonar analysis because SONAR_TOKEN is not set.`，然后执行 `Build()` 与 `Test()`，覆盖率和测试仍运行；构建不会失败。因此 fork PR 不会因读不到 secret 而阻断，但也不会有 Sonar 结果。
-- 有 token：`dotnet tool run dotnet-sonarscanner -- begin ...` → 构建、测试 → `end`。begin 参数包含项目/组织/host/exclusions，以及 `sonar.cs.opencover.reportsPaths=TestResults/**/coverage.opencover.xml`。
+- 有 token：`dotnet tool run dotnet-sonarscanner -- begin ...` → 构建、测试 → `end`。begin 参数包含项目/组织/host/exclusions，以及 `sonar.cs.opencover.reportsPaths=TestResults/**/coverage.opencover.xml`。`sonar.exclusions` 排除构建产物、工具目录；`sonar.coverage.exclusions` 额外排除 `build.ps1`/`build.sh`/`build.cmd` 这些没有 .NET 覆盖率语义的 CI 脚本。自身产品源码不排除。
 - PR 参数：`sonar.pullrequest.key`、`sonar.pullrequest.branch`、`sonar.pullrequest.base`（scanner 检测到手工 PR 参数时不会自动推导）。
-- 非 PR 参数：有分支名时加 `sonar.branch.name=<branch>`；tag 运行的分支名提取自 `GITHUB_REF`（`refs/tags/v0.1.5` → `v0.1.5`）。
+- 非 PR 参数：只有分支名非空且不是 `main` 时才加 `sonar.branch.name=<branch>`，`main` 推送作为项目的主分支分析（不能把 `main` 作为普通 branch 名提交，否则可能变成短期分支）；tag 运行的分支名提取自 `GITHUB_REF`（`refs/tags/v0.1.5` → `v0.1.5`）。
 - token 只放进程环境，不拼进命令行，也不打印。
 - Quality Gate 是 SonarCloud 的独立结论，不由脚本直接判定；是否合并/发布需结合当前仓库的真实检查结果。
 
